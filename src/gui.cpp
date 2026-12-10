@@ -413,7 +413,7 @@ void set_status(AppState* s, const std::string& text) {
 
 void set_busy(AppState* s, bool busy, const std::string& status) {
     s->busy = busy;
-    for (HWND h : {s->tri_run, s->scan_run, s->pair_run, s->val_run})
+    for (HWND h : {s->tri_run, s->scan_run, s->pair_run, s->val_run, s->conv_run})
         EnableWindow(h, busy ? FALSE : TRUE);
     if (!status.empty()) set_status(s, status);
 }
@@ -547,6 +547,15 @@ void layout(AppState* s) {
     const int y2 = y1 + kRowH + kM;
     const int y3 = y2 + kRowH + kM;
 
+    // convert: [exe][Browse][Convert] / output
+    {
+        const int runx = R - kRw;
+        const int bx = runx - kM - kBw;
+        place(s->conv_path, L, y1, bx - kM - L, kRowH);
+        place(s->conv_browse, bx, y1, kBw, kRowH);
+        place(s->conv_run, runx, y1, kRw, kRowH);
+        place(s->conv_out, L, y2, W, disp.bottom - kM - y2);
+    }
     // triage: [path][Browse][Assess] / output
     {
         const int runx = R - kRw;
@@ -604,24 +613,31 @@ void show_tab(AppState* s, int idx) {
     s->tab = idx;
     SendMessageW(s->tabs, TCM_SETCURSEL, static_cast<WPARAM>(idx), 0);
 
+    // Tab order: 0 Convert, 1 Triage, 2 Scan, 3 Pair, 4 Validate.
+    HWND cnv[] = {s->conv_path, s->conv_browse, s->conv_run, s->conv_out};
     HWND tri[] = {s->tri_path, s->tri_browse, s->tri_run, s->tri_out};
     HWND scn[] = {s->scan_dir, s->scan_browse, s->scan_run, s->scan_list};
     HWND pr[] = {s->pair_path, s->pair_browse, s->pair_run, s->pair_list};
     HWND val[] = {s->val_host, s->val_hostb, s->val_dll, s->val_dllb,
                   s->val_run, s->val_keep, s->val_out};
-    HWND cnv[] = {s->conv_path, s->conv_browse, s->conv_run, s->conv_out};
     auto set_vis = [](HWND* arr, size_t n, bool vis) {
         for (size_t i = 0; i < n; ++i)
             ShowWindow(arr[i], vis ? SW_SHOW : SW_HIDE);
     };
-    set_vis(tri, 4, idx == 0);
-    set_vis(scn, 4, idx == 1);
-    set_vis(pr, 4, idx == 2);
-    set_vis(val, 7, idx == 3);
-    set_vis(cnv, 4, idx == 4);
+    set_vis(cnv, 4, idx == 0);
+    set_vis(tri, 4, idx == 1);
+    set_vis(scn, 4, idx == 2);
+    set_vis(pr, 4, idx == 3);
+    set_vis(val, 7, idx == 4);
 
-    // Set note text for the selected tab
+    // Set note text for the selected tab (index matches the tab order above)
     const wchar_t* note_texts[] = {
+        L"Convert: Convert an EXE to a DLL for sideloading. The converter changes "
+        "the PE from EXE to DLL subsystem, injects a stub, builds an export "
+        "directory, and neutralizes CFG. Expected: converted DLL at the output "
+        "path with notes on CFG neutralization, TLS, checksum. Plant the DLL "
+        "next to a catalog-signed host EXE (e.g., where.exe) and run the host "
+        "to see the payload proof. Next: use Triage or Validate with the converted DLL.",
         L"Triage: Select an EXE file to assess. Analyzes imports, protections, "
         L"signature, and dataset matches. Expected: score, tier (Real/Likely/"
         L"Theoretical), trust info (VALID/INVALID/ABSENT), signer. Next: use Scan "
@@ -636,27 +652,21 @@ void show_tab(AppState* s, int idx) {
         L"Validate: Enter the host EXE path and the proxy DLL path. Click Validate "
         L"to run the end-to-end test. Expected: PASS 7/7 checks with MessageBox "
         L"proof, module-path confirmation, exit 0, stdout parity. Next: use Convert "
-        L"to create a new proxy DLL for a different host.",
-        L"Convert: Convert an EXE to a DLL for sideloading. The converter changes "
-        "the PE from EXE to DLL subsystem, injects a stub, builds an export "
-        "directory, and neutralizes CFG. Expected: converted DLL at the output "
-        "path with notes on CFG neutralization, TLS, checksum. Plant the DLL "
-        "next to a catalog-signed host EXE (e.g., where.exe) and run the host "
-        "to see the payload proof. Next: use Scan or Validate with the converted DLL."
+        L"to create a new proxy DLL for a different host."
     };
     // Hide all notes first
+    ShowWindow(s->note_conv, SW_HIDE);
     ShowWindow(s->note_tri, SW_HIDE);
     ShowWindow(s->note_scan, SW_HIDE);
     ShowWindow(s->note_pair, SW_HIDE);
     ShowWindow(s->note_val, SW_HIDE);
-    ShowWindow(s->note_conv, SW_HIDE);
     // Show the note for the selected tab
     switch (idx) {
-    case 0: SetWindowTextW(s->note_tri, note_texts[0]); ShowWindow(s->note_tri, SW_SHOW); break;
-    case 1: SetWindowTextW(s->note_scan, note_texts[1]); ShowWindow(s->note_scan, SW_SHOW); break;
-    case 2: SetWindowTextW(s->note_pair, note_texts[2]); ShowWindow(s->note_pair, SW_SHOW); break;
-    case 3: SetWindowTextW(s->note_val, note_texts[3]); ShowWindow(s->note_val, SW_SHOW); break;
-    case 4: SetWindowTextW(s->note_conv, note_texts[4]); ShowWindow(s->note_conv, SW_SHOW); break;
+    case 0: SetWindowTextW(s->note_conv, note_texts[0]); ShowWindow(s->note_conv, SW_SHOW); break;
+    case 1: SetWindowTextW(s->note_tri, note_texts[1]); ShowWindow(s->note_tri, SW_SHOW); break;
+    case 2: SetWindowTextW(s->note_scan, note_texts[2]); ShowWindow(s->note_scan, SW_SHOW); break;
+    case 3: SetWindowTextW(s->note_pair, note_texts[3]); ShowWindow(s->note_pair, SW_SHOW); break;
+    case 4: SetWindowTextW(s->note_val, note_texts[4]); ShowWindow(s->note_val, SW_SHOW); break;
     }
 }
 
@@ -751,19 +761,24 @@ void start_convert(AppState* s) {
                     MB_OK | MB_ICONINFORMATION);
         return;
     }
-    // Prompt for output DLL path
+    // Derive an output DLL path: swap the extension, fall back to appending.
     std::string out_path = in_path;
     const size_t dot = out_path.rfind('.');
-    if (dot != std::string::npos) out_path.replace(dot);
+    const size_t sep = out_path.find_last_of("/\\");
+    const size_t leaf_dot = (dot == std::string::npos || (sep != std::string::npos && dot < sep))
+                                ? std::string::npos : dot;
+    if (leaf_dot != std::string::npos) out_path.replace(leaf_dot, std::string::npos, ".dll");
     else out_path += ".dll";
     if (::PathFileExistsW(widen(out_path).c_str())) {
         if (MessageBoxW(s->hwnd,
                         L"Output path already exists. Overwrite?",
                         L"deepwater", MB_YESNO | MB_ICONWARNING) == IDNO) {
-            out_path = browse_file(hwnd);
-            if (out_path.empty()) { set_busy(s, false); return; }
+            const std::string picked = browse_file(s->hwnd);
+            if (picked.empty()) { set_busy(s, false, "convert cancelled"); return; }
+            out_path = picked;
         }
     }
+    set_busy(s, true, "converting " + in_path + " ...");
     // Parse the PE and convert
     deepwater::PeImage img = deepwater::parse_pe_file(in_path);
     if (!img.valid) {
@@ -782,18 +797,16 @@ void start_convert(AppState* s) {
         MessageBoxW(s->hwnd,
             (widen(cr.error) + L"\n\nInput: " + widen(in_path)).c_str(),
             L"deepwater", MB_OK | MB_ICONERROR);
-        set_busy(s, false, L"convert failed");
+        set_busy(s, false, "convert failed");
         return;
     }
     // Write the converted DLL to disk
     {
-        std::error_code ec;
-        if (std::filesystem::exists(out_path, ec)) {}
         std::ofstream f(out_path, std::ios::binary | std::ios::trunc);
         if (!f) {
             MessageBoxW(s->hwnd, L"Failed to write output file.", L"deepwater",
                         MB_OK | MB_ICONERROR);
-            set_busy(s, false, L"convert failed");
+            set_busy(s, false, "convert failed");
             return;
         }
         f.write(reinterpret_cast<const char*>(img.bytes.data()),
@@ -805,23 +818,28 @@ void start_convert(AppState* s) {
         notes += cr.notes[i];
         if (i + 1 < cr.notes.size()) notes += "\n";
     }
-    wchar_t buf[512];
+    const bool tls_present = !notes.empty()
+        ? notes.find("TLS directory present") != std::string::npos
+        : false;
+    wchar_t buf[768];
     StringCchPrintfW(buf, _countof(buf),
-        L"Convert OK\n\n"
-        L"Input: %s\n"
-        L"Output: %s\n"
-        L"Old checksum: 0x%08X\n"
-        L"New checksum: 0x%08X\n"
-        L"OEP RVA: 0x%08X\n"
-        L"Entry RVA: 0x%08X\n"
-        L"Section RVA: 0x%08X\n"
-        L"CFG neutralized: %s\n"
-        L"TLS present: %s",
-        in_path.c_str(), out_path.c_str(),
+        L"Convert OK\r\n\r\n"
+        L"Input: %s\r\n"
+        L"Output: %s\r\n"
+        L"Old checksum: 0x%08X\r\n"
+        L"New checksum: 0x%08X\r\n"
+        L"OEP RVA: 0x%08X\r\n"
+        L"Entry RVA: 0x%08X\r\n"
+        L"Section RVA: 0x%08X\r\n"
+        L"CFG neutralized: %s\r\n"
+        L"TLS present: %s\r\n\r\n"
+        L"%s",
+        widen(in_path).c_str(), widen(out_path).c_str(),
         cr.old_checksum, cr.new_checksum, cr.oep_rva,
         cr.entry_rva, cr.section_rva,
         cr.cfg_neutralized ? L"yes" : L"no",
-        cr.oep_rva != 0 ? L"yes" : L"no");
+        tls_present ? L"yes" : L"no",
+        widen(notes).c_str());
     SetWindowTextW(s->conv_out, buf);
     set_busy(s, false, "convert complete");
 }
@@ -891,13 +909,16 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_COMMAND: {
             if (s == nullptr) return 0;
             const int id = LOWORD(wParam);
-            if (id == IDC_TRI_RUN || id == IDM_OPEN) {
-                if (id == IDM_OPEN) {
-                    const std::string p = browse_file(hwnd);
-                    if (p.empty()) return 0;
-                    SetWindowTextW(s->tri_path, widen(p).c_str());
-                    show_tab(s, 0);
-                }
+            if (id == IDC_TRI_RUN) {
+                start_triage(s);
+                return 0;
+            }
+            if (id == IDM_OPEN) {
+                const std::string p = browse_file(hwnd);
+                if (p.empty()) return 0;
+                // Default the open command to the Triage tab (idx 1).
+                SetWindowTextW(s->tri_path, widen(p).c_str());
+                show_tab(s, 1);
                 start_triage(s);
                 return 0;
             }
@@ -929,6 +950,11 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 return 0;
             }
             if (id == IDC_VAL_RUN) { start_validate(s); return 0; }
+            if (id == IDC_CONVERT_BROWSE) {
+                const std::string p = browse_file(hwnd);
+                if (!p.empty()) SetWindowTextW(s->conv_path, widen(p).c_str());
+                return 0;
+            }
             if (id == IDC_CONVERT_RUN) { start_convert(s); return 0; }
             if (id == IDM_EXIT) { DestroyWindow(hwnd); return 0; }
             if (id == IDM_ABOUT) {
@@ -1160,14 +1186,19 @@ int run_gui(void* hinstance_void, const std::string& initial) {
     SetWindowSubclass(s->tabs, tab_sub, 1,
                       reinterpret_cast<DWORD_PTR>(s.get()));
 
-    // Note static controls (one per tab, text changed in show_tab)
+    // status bar (the only control whose z-order sits below the tabs)
+    s->status = CreateWindowExW(0, STATUSCLASSNAMEW, L"",
                                 WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP, 0, 0,
                                 0, 0, s->hwnd,
                                 reinterpret_cast<HMENU>(
                                     static_cast<INT_PTR>(IDC_STATUS)),
                                 inst, nullptr);
 
-    // Note static controls (one per tab, text changed in show_tab)
+    // Note static controls (one per tab, text changed in show_tab).
+    // Order matches the tab order: Convert, Triage, Scan, Pair, Validate.
+    s->note_conv = CreateWindowW(L"STATIC", L"",
+        WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, kM, 40, 300, 80,
+        s->hwnd, reinterpret_cast<HMENU>(IDC_NOTE_CONV), inst, nullptr);
     s->note_tri = CreateWindowW(L"STATIC", L"",
         WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, kM, 40, 300, 80,
         s->hwnd, reinterpret_cast<HMENU>(IDC_NOTE_TRI), inst, nullptr);
@@ -1180,9 +1211,6 @@ int run_gui(void* hinstance_void, const std::string& initial) {
     s->note_val = CreateWindowW(L"STATIC", L"",
         WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, kM, 40, 300, 80,
         s->hwnd, reinterpret_cast<HMENU>(IDC_NOTE_VAL), inst, nullptr);
-    s->note_conv = CreateWindowW(L"STATIC", L"",
-        WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE, kM, 40, 300, 80,
-        s->hwnd, reinterpret_cast<HMENU>(IDC_NOTE_CONV), inst, nullptr);
 
     const DWORD edit_s = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER |
                          ES_AUTOHSCROLL;
@@ -1264,8 +1292,8 @@ int run_gui(void* hinstance_void, const std::string& initial) {
     s->conv_out = mk(s->hwnd, 0, L"EDIT", L"", mono_s, 0, 0, 100, 150,
                      IDC_CONVERT_OUT, inst, s->mono);
 
-    // Update tab names to include Convert
-    const wchar_t* tab_names[] = {L"Triage", L"Scan", L"Pair", L"Validate", L"Convert"};
+    // Tab order: Convert is first (it is the entry step of the pipeline).
+    const wchar_t* tab_names[] = {L"Convert", L"Triage", L"Scan", L"Pair", L"Validate"};
     for (int i = 0; i < 5; ++i) {
         TCITEMW ti{};
         ti.mask = TCIF_TEXT;
@@ -1274,8 +1302,8 @@ int run_gui(void* hinstance_void, const std::string& initial) {
                      reinterpret_cast<LPARAM>(&ti));
     }
 
-    // Show Convert tab controls initially hidden; show_tab will manage visibility
-    // (the Convert tab is idx 4, hidden by default until user selects it)
+    // Show Convert tab controls first; show_tab manages visibility per tab.
+    // (the Convert tab is idx 0, shown by default as the first step)
 
     show_tab(s.get(), 0);
     layout(s.get());
@@ -1284,7 +1312,10 @@ int run_gui(void* hinstance_void, const std::string& initial) {
     UpdateWindow(s->hwnd);
 
     if (!initial.empty()) {
+        // A file passed on the command line is a triage subject; jump to the
+        // Triage tab (idx 1) and run it.
         SetWindowTextW(s->tri_path, widen(initial).c_str());
+        show_tab(s.get(), 1);
         start_triage(s.get());
     }
 
