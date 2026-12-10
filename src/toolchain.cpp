@@ -105,6 +105,21 @@ std::wstring to_wide(const std::string& s) {
     return w;
 }
 
+// Inverse of to_wide: UTF-16 -> narrow using the ANSI code page. Round-trips
+// with to_wide so an env var captured here and re-emitted by make_env_block
+// stays byte-identical (PATH values are system-codepage on Windows).
+std::string narrow(const std::wstring& w) {
+    if (w.empty()) return {};
+    const int n = WideCharToMultiByte(CP_ACP, 0, w.data(),
+                                      static_cast<int>(w.size()),
+                                      nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return {};
+    std::string s(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_ACP, 0, w.data(), static_cast<int>(w.size()),
+                        s.data(), n, nullptr, nullptr);
+    return s;
+}
+
 std::string quote(const std::string& s) {
     return "\"" + s + "\"";
 }
@@ -287,6 +302,60 @@ std::wstring make_env_block(
     }
     blk += L'\0';
     return blk;
+}
+
+// Build a child environment that inherits the parent's variables and prepends
+// `extra_dir` to PATH. The MinGW driver needs this: detect_mingw() locates
+// gcc/g++ by scanning candidate roots (not via PATH), so the parent PATH
+// usually does NOT contain the toolchain's bin dir. g++.exe still launches
+// (it is invoked by absolute path), but the cc1plus / as it spawns live in
+// libexec and load runtime DLLs (libgcc_s_seh-1.dll, libwinpthread-1.dll,
+// ...) from the bin dir via PATH. Without bin on PATH those DLLs fail to
+// load at child init: the OS dialog is suppressed by CREATE_NO_WINDOW and
+// the process exits 1 with NO captured stderr — the exact "g++ proxy.cpp
+// failed (exit 1), empty output" symptom. Prepending bin fixes it.
+std::vector<std::pair<std::string, std::string>> env_with_path(
+    const std::string& extra_dir) {
+    std::vector<std::pair<std::string, std::string>> pairs;
+    // Case-insensitive PATH lookup against the captured pairs.
+    auto find_path = [&pairs](size_t& idx) -> bool {
+        for (size_t i = 0; i < pairs.size(); ++i) {
+            const std::string& k = pairs[i].first;
+            if (k.size() == 4 &&
+                (k[0] == 'P' || k[0] == 'p') && (k[1] == 'A' || k[1] == 'a') &&
+                (k[2] == 'T' || k[2] == 't') && (k[3] == 'H' || k[3] == 'h')) {
+                idx = i;
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // Snapshot the parent environment block (KEY=VALUE\0...).
+    if (WCHAR* block = GetEnvironmentStringsW()) {
+        for (const WCHAR* p = block; *p; p += wcslen(p) + 1) {
+            const std::wstring ws(p);
+            // Skip weird Windows pseudo-variables ("<" prefix, "=ExitCode" etc).
+            if (ws.empty() || ws[0] == L'=' || ws[0] == L'<') continue;
+            const size_t eq = ws.find(L'=');
+            if (eq == std::wstring::npos || eq == 0) continue;
+            pairs.emplace_back(narrow(std::wstring(ws, 0, eq)),
+                               narrow(std::wstring(ws, eq + 1)));
+        }
+        FreeEnvironmentStringsW(block);
+    }
+
+    const std::string extra = trim(extra_dir);
+    size_t idx = 0;
+    if (!extra.empty() && find_path(idx)) {
+        std::string& path = pairs[idx].second;
+        if (path.find(extra) == std::string::npos) {
+            path = extra + ";" + path;
+        }
+    } else if (!extra.empty()) {
+        pairs.emplace_back("PATH", extra);
+    }
+    return pairs;
 }
 
 std::string env_get(
@@ -847,17 +916,23 @@ BuildResult build_project(const BuildOptions& opts) {
         }
 
         const std::string m32 = x64 ? std::string() : " -m32";
+        // Prepend the toolchain's bin dir to PATH so the cc1plus/as/ld that
+        // g++ spawns can load their runtime DLLs (libgcc_s_seh-1.dll etc.)
+        // from that dir. detect_mingw() found gcc by scanning candidate
+        // roots, so the parent PATH does not contain it; without this the
+        // children exit 1 at DLL-load time with no captured stderr.
+        const auto mingw_env = env_with_path(mingw.bin_dir);
         if (!step("g++ proxy.cpp", mingw.gxx,
-                  "-c -O2" + m32 + " -o proxy.o proxy.cpp", {}))
+                  "-c -O2" + m32 + " -o proxy.o proxy.cpp", mingw_env))
             return r;
         if (!step("g++ proxy_stub.S", mingw.gxx,
-                  "-c" + m32 + " -o proxy_stub.o proxy_stub.S", {}))
+                  "-c" + m32 + " -o proxy_stub.o proxy_stub.S", mingw_env))
             return r;
 
         const bool have_res = fs::exists(dir / "proxy.res", ec);
         if (have_res) {
             if (!step("windres proxy.res", mingw.windres,
-                      "-i proxy.res -O coff -o proxy_res.o", {}))
+                      "-i proxy.res -O coff -o proxy_res.o", mingw_env))
                 return r;
         }
 
@@ -871,7 +946,7 @@ BuildResult build_project(const BuildOptions& opts) {
         // -luser32: the MessageBox payload's #pragma comment is MSVC-only;
         // static runtimes keep the DLL free of libgcc/libstdc++ DLL deps.
         largs += " -luser32 -static-libgcc -static-libstdc++";
-        if (!step("g++ -shared " + out, mingw.gxx, largs, {})) return r;
+        if (!step("g++ -shared " + out, mingw.gxx, largs, mingw_env)) return r;
     }
 
     // ---- verify, stomp ----

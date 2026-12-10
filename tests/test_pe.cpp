@@ -744,11 +744,27 @@ int main(int argc, char** argv) {
         auto present = [](const std::string& p) {
             std::FILE* f = nullptr;
             const bool ok = !p.empty() && fopen_s(&f, p.c_str(), "rb") == 0;
-            if (f) std::fclose(f);
-            return ok;
+            if (!f) return false;
+            // Reject git-lfs pointer stubs: .gitattributes LFS-tracks the PML
+            // fixture, and a clone without `git lfs pull` materialises a ~130
+            // byte text pointer ("version https://git-lfs...") instead of the
+            // real capture. The PML reader would then false-fail with "not a
+            // PML file (signature missing)" — treat the pointer as absent so
+            // the parity test skips cleanly until LFS is pulled.
+            char head[64] = {};
+            const size_t got = std::fread(head, 1, sizeof head - 1, f);
+            head[got] = 0;
+            std::fclose(f);
+            if (got >= 7 && std::strncmp(head, "version", 7) == 0 &&
+                std::strstr(head, "git-lfs") != nullptr) {
+                return false;
+            }
+            return true;
         };
         if (!present(pml_path) || !present(csv_path)) {
-            std::printf("note: PML capture fixtures not found, skipping PML parity test\n");
+            std::printf("note: PML capture fixtures not found (or the .pml is "
+                        "a git-lfs pointer — run `git lfs install && git lfs "
+                        "pull` to materialise it), skipping PML parity test\n");
         } else {
             const PmLog pl = load_procmon_pml(pml_path);
             check(pl.ok, "PML capture parses");

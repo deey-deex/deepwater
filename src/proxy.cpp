@@ -355,7 +355,13 @@ std::string emit_cpp(const PeImage& img, const ProxyOptions& opts) {
     }
     out += "#include <windows.h>\n\n";
     if (opts.payload == PayloadKind::MessageBox) {
-        out += "#pragma comment(lib, \"user32.lib\")  // MessageBoxW\n\n";
+        // MSVC-only: g++ ignores #pragma comment (warns), and the MinGW link
+        // step already adds -luser32. Guard so the generated file stays clean
+        // under both toolchains.
+        out += "#if defined(_MSC_VER)\n";
+        out += "#pragma comment(lib, \"user32.lib\")  // MessageBoxW\n";
+        out += "#endif\n";
+        out += "\n";
     }
     out += "extern \"C\" FARPROC g_table[" + std::to_string(table_n) + "] = { 0 };\n\n";
     out += "namespace {\n\n";
