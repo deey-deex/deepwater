@@ -1,0 +1,16 @@
+disable-beep.patch
+zstd.patch
+mkdtemp.patch
+gzip.patch
+man.patch
+less-raw-sgr.patch
+bare-drive.patch
+rm-bare-drive.patch
+stty-winsize.patch
+flock-range.patch
+wget-unsized-eof.patch
+dir-nlink.patch
+awk-nonfinite.patch
+ping-icmp-code.patch
+kill-s-prefix.patch
+join-last-field.patch

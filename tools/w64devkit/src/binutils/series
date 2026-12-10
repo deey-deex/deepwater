@@ -1,0 +1,6 @@
+dlltool-zero-ordinals.patch
+exclude-sysroot.patch
+windmc-bom.patch
+windmc-carry-severity-facility.patch
+windmc-per-facility-ids.patch
+null-import-descriptor.patch

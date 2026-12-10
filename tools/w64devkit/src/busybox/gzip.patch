@@ -1,0 +1,30 @@
+---
+ archival/libarchive/Kbuild.src                   |    2 +-
+ archival/libarchive/decompress_gunzip_external.c |   11 +++++++++++
+ 2 files changed, 12 insertions(+), 1 deletion(-)
+
+--- a/archival/libarchive/Kbuild.src
++++ b/archival/libarchive/Kbuild.src
+@@ -87,7 +87,7 @@
+ lib-$(CONFIG_MODPROBE_SMALL)            += open_transformer.o
+ 
+ lib-$(CONFIG_FEATURE_SEAMLESS_Z)        += open_transformer.o decompress_uncompress.o
+-lib-$(CONFIG_FEATURE_SEAMLESS_GZ)       += open_transformer.o decompress_gunzip.o
++lib-$(CONFIG_FEATURE_SEAMLESS_GZ)       += open_transformer.o decompress_gunzip_external.o
+ lib-$(CONFIG_FEATURE_SEAMLESS_BZ2)      += open_transformer.o decompress_bunzip2.o
+ lib-$(CONFIG_FEATURE_SEAMLESS_LZMA)     += open_transformer.o decompress_unlzma.o
+ lib-$(CONFIG_FEATURE_SEAMLESS_XZ)       += open_transformer.o decompress_unxz.o
+--- /dev/null
++++ b/archival/libarchive/decompress_gunzip_external.c
+@@ -0,0 +1,11 @@
++#include "libbb.h"
++#include "bb_archive.h"
++
++IF_DESKTOP(long long) int FAST_FUNC
++unpack_gz_stream(transformer_state_t *xstate UNUSED_PARAM)
++{
++	/* Never called: Windows archive code is NOMMU, and
++	 * xmalloc_open_zipped_read_close() uses a subprocess there,
++	 * so gzip data always goes through the external gunzip. */
++	bb_simple_error_msg_and_die("no built-in gzip decompressor");
++}

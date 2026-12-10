@@ -1,0 +1,4 @@
+// deepwater GUI resources (Phase 11): the deep-water backdrop is baked into
+// the executable as RCDATA so the window background needs no runtime files.
+// Expanded by CMake (configure_file) with an absolute path.
+IDR_BG RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/assets/deepwater_bg.png"

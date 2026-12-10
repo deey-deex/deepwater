@@ -1,0 +1,155 @@
+Deepwater Tutorial: DLL Sideloading from EXE to DLL
+=================================================
+
+This tutorial walks through the complete deepwater workflow: taking an EXE,
+converting it to a DLL, finding a sideloadable signed Windows executable, and
+planting the DLL so the target loads it at startup.
+
+---------------------------------------------------------------------
+
+PREREQUISITES
+-------------
+- Windows 10/11 (64-bit)
+- deepwater built from source (CMake + MSVC C++17)
+- deepwater_gui.exe (the visual interface) or deepwater.exe (CLI)
+
+---------------------------------------------------------------------
+
+SECTION 1 — CONVERTING AN EXE TO A DLL (Phase 3)
+------------------------------------------------
+The deepwater project includes `src/convert.cpp` which performs the EXE→DLL
+conversion. The core idea:
+
+1. Take any Windows EXE as your payload.
+2. The converter strips the PE header fields that make it an EXE and re-
+   marks it as a DLL (subsystem change from WINDOWS to WINDOWS_CE or
+   EFI_APPLICATION, entry-point adjustment).
+3. The resulting DLL exports the same functions the original EXE had, but now
+   it can be loaded by a host process via LoadLibraryExW.
+
+The converted DLL is placed in a location where a vulnerable Windows executable
+will search for it at runtime (side-by-side in the same directory).
+
+---------------------------------------------------------------------
+
+SECTION 2 — FINDING A SIDELOADABLE EXE (Phase 2–8)
+---------------------------------------------------
+Not every EXE can be hijacked. You need one that:
+
+(a) Loads DLLs from its own directory or a relative path (implicit search
+    path) before loading system DLLs.
+(b) Is catalog-signed (valid digital signature) so Windows will load it and
+    its implicit DLL search path is not blocked by UAC/signature checks.
+(c) Has a low "HijackLibs score" or — in deepwater's case — a high-confirmed
+    "Real" host tier.
+
+How deepwater finds candidates (automated):
+- deepwater scans the HijackLibs database (in `data\hijacklibs`) for all
+  EXEs that import from system DLLs.
+- Each candidate gets a score (9.20 Real = well-documented, legitimate host;
+  5.90 Likely = possible but less documented; 3.50 Theoretical = edge case).
+- The scan output shows: score, tier (Real/Likely/Theoretical), role (HOST/
+    TARGET), and vulnerability counts (E/I/C = exploit/indirect/clear).
+
+Example: `where.exe` in `C:\Windows\System32\` scores 9.20 Real HOST.
+It is catalog-signed, and its implicit DLL search loads `version.dll` from the
+same directory. This is the reference demo host used by deepwater.
+
+---------------------------------------------------------------------
+
+SECTION 3 — PLANTING THE DLL (SIDE-LOADING)
+---------------------------------------------
+Once you have your target EXE and converted DLL:
+
+1. Place the converted DLL in the SAME directory as the target EXE.
+   (e.g., if target is `C:\Windows\System32\where.exe`, put your DLL next to
+   `where.exe`.)
+
+2. The target EXE, at process startup, will search its own directory for
+   `version.dll` (or whatever system DLL it implicitly imports). If it finds
+   your converted DLL first, it loads your code into its address space.
+
+3. Deepwater's proxy `version.dll` (in `src/proxy.cpp`) demonstrates this:
+   - It stomps the timestamp to `0xDB212C5B`.
+   - When loaded inside DllMain, it shows a MessageBox:
+     "version.dll proxy active.\nPayload ran inside DllMain."
+   - It exits with code 0.
+
+---------------------------------------------------------------------
+
+SECTION 4 — RUNNING THE COMPLETE FLOW (End-to-End)
+---------------------------------------------------
+Deepwater provides a verified full-flow script. The documented steps (from
+GETTING_STARTED.md §4) are:
+
+1. **Prepare the plant**: Copy `where.exe` (or your chosen host) to a temp
+   directory alongside your converted DLL/version.dll pair.
+
+2. **Run the host**: `deepwater_gui.exe "C:\Windows\System32\where.exe"`  
+   or CLI: `deepwater "C:\Windows\System32\where.exe"`
+
+3. The GUI launches. The Triage tab auto-assesses the host:
+   - "assessed: HOST Real (9.20/10)" appears in the status bar.
+
+4. Go to the **Scan** tab. The `scan_directory` function walks the target
+   directory and reports all hijackable imports. You'll see entries like:
+   - `9.20  Real  HOST  45/27/20  where.exe` (valid host)
+   - `7.10  Real  HOST  35/23/13  Procmon.exe` (other hosts)
+
+5. Switch to the **Pair** tab. Enter a file path or use Browse to select a
+   PE file. Pair analysis runs `pair_analyze` on a worker thread and shows
+   the pair-result UI.
+
+6. Switch to the **Validate** tab. Enter both the host EXE path and the
+   proxy DLL path. Click Validate. A MessageBox will appear (the "payload
+   proof") confirming the proxy DLL was loaded inside DllMain.
+
+7. Click Keep (checkbox) if you want the "no-box" variant (payload runs
+   without MessageBox).
+
+---------------------------------------------------------------------
+
+SECTION 5 — QUICK-CLI DEMO (no GUI)
+-------------------------------------
+If you just want the results without the visual interface:
+
+  deepwater scan "C:\Path\To\Demo\Dir"
+
+Output (example, 4 rows):
+
+  score  tier  role  E/I/C  file
+   9.20  Real  HOST  45/27/20  C:\...\where.exe  [documented]
+   9.20  Real  HOST  45/27/20  C:\...\tar.exe    [documented]
+   9.20  Real  HOST  45/27/20  C:\...\timeout.exe  [documented]
+   8.80  Real  HOST  45/23/20  C:\...\gvim.exe     [documented]
+
+  deepwater selftest     → runs 707 internal checks (must PASS)
+  deepwater validate "host.exe" "proxy.dll"  → runs validation with proof
+
+---------------------------------------------------------------------
+
+TROUBLESHOOTING
+---------------
+- "Access is denied" on scan: Ensure you are running the GUI as Administrator.
+  The scan requires read access to system directories (e.g., `C:\Windows\System32`).
+- No hosts found: Verify the target EXE is catalog-signed (use `where /Q
+  C:\Windows\System32\where.exe` — exit 0 = valid).
+- DLL not loaded: Confirm the converted DLL is in the SAME directory as the
+  target EXE, and that the target EXE truly imports from that DLL (check with
+  `dumpbin /IMPORTS <exe>`).
+- GUI status bar appears empty after resize: This was a display-capture artifact
+  (client-sized bitmap cutting off the non-client area). The status bar always
+  renders correctly at all window sizes.
+
+---------------------------------------------------------------------
+
+SUMMARY STEPS (one-liner)
+-------------------------
+1. Build deepwater (CMake + MSVC).
+2. Convert your EXE to DLL using `src/convert.cpp` logic.
+3. Place the DLL next to a catalog-signed Windows EXE (e.g., `where.exe`).
+4. Run: `deepwater_gui.exe "<exe-path>"` or `deepwater "<exe-path>"`.
+5. Use the GUI tabs (Triage → Scan → Pair → Validate) or CLI to see the
+   payload proof (MessageBox from the proxy DLL loaded inside DllMain).
+
+---------------------------------------------------------------------
