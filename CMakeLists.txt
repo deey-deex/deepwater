@@ -35,7 +35,8 @@ target_include_directories(deepwater_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src
 if (WIN32)
   # comctl32: InitCommonControlsEx + subclassing from the GUI shell (gui.cpp)
   # windowscodecs: WIC decode of the embedded deep-water backdrop (gui.cpp)
-  target_link_libraries(deepwater_core PUBLIC wintrust crypt32 comctl32 windowscodecs)
+  # shlwapi: PathFileExistsW used by the Convert tab (gui.cpp)
+  target_link_libraries(deepwater_core PUBLIC wintrust crypt32 comctl32 windowscodecs shlwapi)
 endif()
 
 add_executable(deepwater src/main.cpp)

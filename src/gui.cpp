@@ -19,11 +19,13 @@
 #include <commdlg.h>
 #include <shlobj.h>
 #include <objbase.h>
+#include <shlwapi.h>
 #include <wincodec.h>
 #include <strsafe.h>
 
 #include "gui.hpp"
 
+#include "convert.hpp"
 #include "hijack.hpp"
 #include "version.hpp"
 
