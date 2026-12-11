@@ -11,6 +11,13 @@ else()
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
+if (MINGW)
+  # llvm-mingw links libc++/libunwind as import-library DLL dependencies by
+  # default (libc++.dll, libunwind.dll); that forces every exe to ship with
+  # runtime DLLs. Link them statically so each artifact is self-contained.
+  add_link_options(-static)
+endif()
+
 add_library(deepwater_core STATIC
   src/pe.cpp
   src/trust.cpp
