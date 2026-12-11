@@ -26,12 +26,18 @@ add_library(deepwater_core STATIC
   src/hijack.cpp
   src/proxy.cpp
   src/convert.cpp
+  src/craft.cpp
   src/toolchain.cpp
   src/workflow.cpp
   src/validate.cpp
   src/gui.cpp
 )
 target_include_directories(deepwater_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+# Phase 12: the craft capsule codec (src/craft.cpp) uses zlib for deflate.
+# ZLIB is available system-wide on Linux and via vcpkg/the Windows SDK on
+# Windows; find_package falls back to a header-only search if needed.
+find_package(ZLIB REQUIRED)
+target_link_libraries(deepwater_core PUBLIC ZLIB::ZLIB)
 if (WIN32)
   # comctl32: InitCommonControlsEx + subclassing from the GUI shell (gui.cpp)
   # windowscodecs: WIC decode of the embedded deep-water backdrop (gui.cpp)
@@ -55,6 +61,35 @@ target_link_libraries(deepwater_tests PRIVATE deepwater_core)
 # argv[1] = source dir, so the tests can reach committed fixtures (trace capture)
 add_test(NAME pe_core COMMAND deepwater_tests ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME cli_selftest COMMAND deepwater selftest)
+
+# Phase 12: craft capsule codec tests. Platform-agnostic (no windows.h) —
+# builds and runs on Linux for CI as well as Windows. Covers ChaCha20,
+# SHA-256, capsule pack/unpack/decrypt round-trip (deflate on/off), tamper
+# detection, and PE overlay append/extract/round-trip. Links craft.cpp
+# directly (not deepwater_core) so it stays buildable on Linux where the
+# rest of the core needs windows.h.
+add_executable(deepwater_craft_tests tests/test_craft_codec.cpp src/craft.cpp)
+target_include_directories(deepwater_craft_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(deepwater_craft_tests PRIVATE ZLIB::ZLIB)
+add_test(NAME craft_codec COMMAND deepwater_craft_tests)
+
+# Phase 12: the runtime overlay-loader stub. Freestanding C, built only on
+# Windows (it targets the Win32/PE loader and uses GS-segment PEB access).
+# It is NOT linked into deepwater_core; users compile it into a generated
+# proxy DLL alongside that DLL's own exports. We expose it as a static
+# library so projects can link it, and so the sources ship in the build.
+if (WIN32)
+  enable_language(C)
+  set(CMAKE_C_STANDARD 11)
+  add_library(deepwater_loader STATIC runtime/dw_loader.c runtime/puff.c)
+  target_include_directories(deepwater_loader PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/runtime)
+  # freestanding-ish: no CRT expectations beyond what the host process imports
+  if (MSVC)
+    target_compile_options(deepwater_loader PRIVATE /W4)
+  else()
+    target_compile_options(deepwater_loader PRIVATE -Wall -Wextra -Wno-unused-parameter)
+  endif()
+endif()
 
 # Controlled sideloading host: performs known loader probes so capture-based
 # triage (Phase 2) and the end-to-end validation (Phase 8) have a subject

