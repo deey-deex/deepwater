@@ -105,6 +105,18 @@ std::wstring to_wide(const std::string& s) {
     return w;
 }
 
+std::string to_narrow(const std::wstring& w) {
+    if (w.empty()) return {};
+    const int n = WideCharToMultiByte(CP_ACP, 0, w.data(),
+                                      static_cast<int>(w.size()), nullptr, 0,
+                                      nullptr, nullptr);
+    if (n <= 0) return {};
+    std::string s(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_ACP, 0, w.data(), static_cast<int>(w.size()),
+                        s.data(), n, nullptr, nullptr);
+    return s;
+}
+
 std::string quote(const std::string& s) {
     return "\"" + s + "\"";
 }
@@ -831,6 +843,50 @@ BuildResult build_project(const BuildOptions& opts) {
             return r;
         }
 
+        // The toolchain's bin/ holds not just gcc/g++/windres but the DLLs
+        // its sub-tools (cc1plus, as, ld, ...) depend on (libisl/libmpc/
+        // libgmp/libmpfr on msys2 builds). Those resolve via the loader's
+        // DLL search path, which includes the exe's own dir for g++.exe but
+        // NOT for cc1plus.exe (it sits in libexec/<triplet>/...). Prepend
+        // the toolchain bin/ to PATH so every spawned sub-tool finds its
+        // deps and its sibling executables, then inherit the rest of the
+        // parent environment. (run_cmd with {} inherits the parent env as-is;
+        // passing a block replaces it entirely, so we rebuild it here.)
+        auto mingw_env = [&]() {
+            std::vector<std::pair<std::string, std::string>> env;
+            const std::string parent_path = getenv_str("PATH");
+            const std::string bin =
+                !mingw.bin_dir.empty() ? mingw.bin_dir
+                : (!mingw.gxx.empty() ? fs::path(mingw.gxx).parent_path().string()
+                                      : std::string());
+            std::string new_path = bin;
+            if (!parent_path.empty()) {
+                new_path += ";";
+                new_path += parent_path;
+            }
+            // carry the whole parent block, overriding PATH
+            std::vector<std::pair<std::string, std::string>> parent;
+            {
+                const wchar_t* blk = GetEnvironmentStringsW();
+                if (blk) {
+                    for (const wchar_t* p = blk; *p; p += std::wcslen(p) + 1) {
+                        const std::wstring ws(p);
+                        const size_t eq = ws.find(L'=');
+                        if (eq == std::wstring::npos) continue;
+                        std::string k = to_narrow(ws.substr(0, eq));
+                        std::string v = to_narrow(ws.substr(eq + 1));
+                        if (k.empty()) continue;          // block-format sigil
+                        if (_stricmp(k.c_str(), "PATH") == 0) continue;
+                        parent.emplace_back(std::move(k), std::move(v));
+                    }
+                    FreeEnvironmentStringsW(const_cast<LPWCH>(blk));
+                }
+            }
+            env.emplace_back("PATH", new_path);
+            for (auto& p : parent) env.push_back(std::move(p));
+            return env;
+        };
+
         std::ifstream af(dir / "proxy_stub.asm");
         if (!af) { r.error = "cannot read proxy_stub.asm"; return r; }
         const std::string masm((std::istreambuf_iterator<char>(af)),
@@ -851,16 +907,17 @@ BuildResult build_project(const BuildOptions& opts) {
         // GCC 16+ changed its default dialect from gnu++17 to gnu++20 (and
         // older GCC defaulted to gnu++14) — never trust the driver default.
         if (!step("g++ proxy.cpp", mingw.gxx,
-                  "-std=c++17 -c -O2" + m32 + " -o proxy.o proxy.cpp", {}))
+                  "-std=c++17 -c -O2" + m32 + " -o proxy.o proxy.cpp",
+                  mingw_env()))
             return r;
         if (!step("g++ proxy_stub.S", mingw.gxx,
-                  "-c" + m32 + " -o proxy_stub.o proxy_stub.S", {}))
+                  "-c" + m32 + " -o proxy_stub.o proxy_stub.S", mingw_env()))
             return r;
 
         const bool have_res = fs::exists(dir / "proxy.res", ec);
         if (have_res) {
             if (!step("windres proxy.res", mingw.windres,
-                      "-i proxy.res -O coff -o proxy_res.o", {}))
+                      "-i proxy.res -O coff -o proxy_res.o", mingw_env()))
                 return r;
         }
 
@@ -874,7 +931,7 @@ BuildResult build_project(const BuildOptions& opts) {
         // -luser32: the MessageBox payload's #pragma comment is MSVC-only;
         // static runtimes keep the DLL free of libgcc/libstdc++ DLL deps.
         largs += " -luser32 -static-libgcc -static-libstdc++";
-        if (!step("g++ -shared " + out, mingw.gxx, largs, {})) return r;
+        if (!step("g++ -shared " + out, mingw.gxx, largs, mingw_env())) return r;
     }
 
     // ---- verify, stomp ----
