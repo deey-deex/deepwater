@@ -30,6 +30,24 @@ struct GuideAnalyze {
     std::string text;             // pre-rendered report for the output pane
 };
 
+// Guide wizard, step 2 helper (suggest a DLL to mirror): one ranked row per
+// DLL the host app imports. Plain data so the formatter stays Win32-free.
+struct GuideSuggestRow {
+    std::string dll;            // import name as written ("version.dll")
+    std::string on_disk;        // resolved path, empty = not found locally
+    size_t exports = 0;         // export count of the real DLL (0 if unparsed)
+    size_t docs = 0;            // HijackLibs documented host-app count
+    bool machine_match = false; // architecture matches the host EXE
+};
+
+struct GuideSuggest {
+    bool ok = false;
+    std::string error;
+    std::string exe;                   // the app we inspected
+    std::vector<GuideSuggestRow> rows; // ranked best-first
+    std::string text;                  // pre-rendered report for the output
+};
+
 // Guide wizard, step 2 (craft & build proxy): plain data so the formatter
 // stays Win32-free and unit-testable.
 struct GuideBuildResult {
@@ -62,6 +80,10 @@ std::string guide_intro();
 // Guide tab: step-2 report — project dir, built proxy path, per-step
 // compiler log, and what to do next.
 std::string guide_build_text(const GuideBuildResult& r);
+
+// Guide tab: step-2 helper — the "which DLL should I mirror?" report built
+// from the host app's import table (rank, on-disk state, dataset counts).
+std::string suggest_text(const GuideSuggest& r);
 
 // Tier -> 0x00BBGGRR for row text colouring (Real green, Likely blue,
 // Theoretical amber, N-A grey).

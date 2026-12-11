@@ -31,9 +31,11 @@
 #include "toolchain.hpp"
 #include "version.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <string>
 #include <thread>
@@ -195,7 +197,12 @@ std::string guide_intro() {
 "  with MZ it is really a PE - flip the switch and analyze again.\n"
 "\n"
 "Step 2 - pick the DLL to hide behind, then build\n"
-"  Click Browse next to the target box and choose the REAL DLL an app\n"
+"  Don't know which DLL? Click \"Suggest DLLs...\" and pick the app EXE\n"
+"  you want to sideload into: deepwater lists every DLL that app loads,\n"
+"  ranked by how proven each one is, and double-clicking a row fills the\n"
+"  target box. Prefer the classic proven choices (version.dll, winmm.dll,\n"
+"  dinput8.dll, winhttp.dll, dbghelp.dll) or any DLL the app imports.\n"
+"  Or click Browse next to the target box and choose the REAL DLL an app\n"
 "  would normally load (for example C:\\Windows\\System32\\version.dll),\n"
 "  then click \"2. Craft && build proxy\". deepwater builds a proxy of\n"
 "  that DLL with YOUR payload inside: on load it shows the deepwater\n"
@@ -241,6 +248,40 @@ std::string guide_build_text(const GuideBuildResult& r) {
     return o;
 }
 
+std::string suggest_text(const GuideSuggest& r) {
+    std::string o = "step 2 - suggest a DLL to mirror\n";
+    if (!r.error.empty()) {
+        o += "FAILED: " + r.error + "\n";
+        return o;
+    }
+    o += "host app: " + r.exe + "\n\n";
+    o += "How to read this: every DLL below is one the app ACTUALLY imports,\n"
+         "so mirroring any of them targets this app. Ranked by:\n"
+         "  documented = how often the HijackLibs dataset documents real\n"
+         "    apps being sideloaded through this DLL (more = proven vector)\n"
+         "  exports    = the proxy must mirror all of them, so a healthy\n"
+         "    export surface means a safer, more compatible proxy\n"
+         "  on disk    = found locally (System32 / the app folder), so the\n"
+         "    proxy can be built and tested right now\n\n";
+    if (r.rows.empty()) {
+        o += "no usable imports found - pick a DLL manually with Browse\n"
+             "(classic choices: version.dll, winmm.dll, dinput8.dll)\n";
+        return o;
+    }
+    char line[256];
+    o += "rank DLL                    exports  documented  on disk\n";
+    for (size_t i = 0; i < r.rows.size(); ++i) {
+        const GuideSuggestRow& w = r.rows[i];
+        std::snprintf(line, sizeof line, "%4zu  %-22s %7zu  %10zu  %s\n",
+                      i + 1, w.dll.c_str(), w.exports, w.docs,
+                      w.on_disk.empty() ? "NOT FOUND" : w.on_disk.c_str());
+        o += line;
+    }
+    o += "\ndouble-click a row above to put that DLL in the target box,\n"
+         "then click \"2. Craft && build proxy\".\n";
+    return o;
+}
+
 } // namespace gui_fmt
 
 // ---------------------------------------------------------------------------
@@ -263,8 +304,8 @@ enum : int {
     IDC_CONVERT_PATH = 150, IDC_CONVERT_BROWSE, IDC_CONVERT_RUN, IDC_CONVERT_OUT,
     IDC_GUIDE_PATH = 170, IDC_GUIDE_BROWSE, IDC_GUIDE_KIND_PE,
     IDC_GUIDE_KIND_SC, IDC_GUIDE_ANALYZE, IDC_GUIDE_TGT, IDC_GUIDE_TGTB,
-    IDC_GUIDE_BUILD, IDC_GUIDE_HOST, IDC_GUIDE_HOSTB, IDC_GUIDE_FIND,
-    IDC_GUIDE_TEST, IDC_GUIDE_LIST, IDC_GUIDE_OUT,
+    IDC_GUIDE_SUGG, IDC_GUIDE_BUILD, IDC_GUIDE_HOST, IDC_GUIDE_HOSTB,
+    IDC_GUIDE_FIND, IDC_GUIDE_TEST, IDC_GUIDE_LIST, IDC_GUIDE_OUT,
     IDC_NOTE_TRI = 160, IDC_NOTE_SCAN, IDC_NOTE_PAIR, IDC_NOTE_VAL, IDC_NOTE_CONV,
     IDC_NOTE_GUIDE = 166,
     IDM_OPEN = 9001, IDM_EXIT, IDM_ABOUT,
@@ -279,6 +320,7 @@ constexpr UINT WM_APP_GUIDE_ANALYZE = WM_APP + 5;
 constexpr UINT WM_APP_GUIDE_BUILD = WM_APP + 6;
 constexpr UINT WM_APP_GUIDE_HOSTS = WM_APP + 7;
 constexpr UINT WM_APP_GUIDE_TEST = WM_APP + 8;
+constexpr UINT WM_APP_GUIDE_SUGG = WM_APP + 9;
 
 constexpr int kM = 8;      // margin
 constexpr int kRowH = 24;  // input-row control height
@@ -312,12 +354,16 @@ struct AppState {
     // Guide wizard (tab 0): payload first, then the DLL to hide behind.
     HWND g_path = nullptr, g_browse = nullptr, g_kind_pe = nullptr,
          g_kind_sc = nullptr, g_analyze = nullptr, g_tgt = nullptr,
-         g_tgtb = nullptr, g_build = nullptr, g_host = nullptr,
-         g_hostb = nullptr, g_find = nullptr, g_test = nullptr,
-         g_list = nullptr, g_out = nullptr;
+         g_tgtb = nullptr, g_sugg = nullptr, g_build = nullptr,
+         g_host = nullptr, g_hostb = nullptr, g_find = nullptr,
+         g_test = nullptr, g_list = nullptr, g_out = nullptr;
     HWND note_guide = nullptr;
     std::string guide_proxy_dll;     // built proxy (step 2)
     std::vector<PairCandidate> guide_pairs;  // step 3 rows, for click-choose
+    // The candidate list is shared: host-app picking (step 3) and DLL
+    // suggestions (step 2 helper) take turns, driven by double-clicks.
+    int guide_list_mode = 0;         // 0 = host apps, 1 = DLL suggestions
+    std::vector<GuideSuggestRow> guide_suggs;
 
     // step-1 payload state (bytes live here, the build worker copies them)
     bool guide_payload_ok = false;
@@ -508,7 +554,7 @@ void set_busy(AppState* s, bool busy, const std::string& status) {
     s->busy = busy;
     for (HWND h : {s->tri_run, s->scan_run, s->pair_run, s->val_run, s->conv_run})
         EnableWindow(h, busy ? FALSE : TRUE);
-    for (HWND h : {s->g_analyze, s->g_build, s->g_find, s->g_test})
+    for (HWND h : {s->g_analyze, s->g_sugg, s->g_build, s->g_find, s->g_test})
         EnableWindow(h, busy ? FALSE : TRUE);
     if (!status.empty()) set_status(s, status);
     if (!busy) guide_refresh(s); // wizard buttons are progress-gated
@@ -518,6 +564,7 @@ void set_busy(AppState* s, bool busy, const std::string& status) {
 void guide_refresh(AppState* s) {
     if (s->busy) return;
     EnableWindow(s->g_analyze, TRUE);
+    EnableWindow(s->g_sugg, TRUE); // always available: opens its own browse
     EnableWindow(s->g_build,
                  (s->guide_payload_ok &&
                   !get_text(s->g_tgt).empty()) ? TRUE : FALSE);
@@ -670,11 +717,13 @@ void layout(AppState* s) {
         place(s->g_kind_sc, scx, y1 + 3, scw, 18);
         place(s->g_analyze, ax, y1, aw, kRowH);
 
-        const int bw2 = 170;
+        const int bw2 = 170, sw2 = 118;
         const int bx2 = R - bw2;
-        const int tbx = bx2 - kM - kBw;
+        const int sx2 = bx2 - kM - sw2;
+        const int tbx = sx2 - kM - kBw;
         place(s->g_tgt, L, y2, tbx - kM - L, kRowH);
         place(s->g_tgtb, tbx, y2, kBw, kRowH);
+        place(s->g_sugg, sx2, y2, sw2, kRowH);
         place(s->g_build, bx2, y2, bw2, kRowH);
 
         const int fw = 168, tw = 140;
@@ -761,8 +810,9 @@ void show_tab(AppState* s, int idx) {
 
     // Tab order: 0 Guide, 1 Convert, 2 Triage, 3 Scan, 4 Pair, 5 Validate.
     HWND gd[] = {s->g_path, s->g_browse, s->g_kind_pe, s->g_kind_sc,
-                 s->g_analyze, s->g_tgt, s->g_tgtb, s->g_build, s->g_host,
-                 s->g_hostb, s->g_find, s->g_test, s->g_list, s->g_out};
+                 s->g_analyze, s->g_tgt, s->g_tgtb, s->g_sugg, s->g_build,
+                 s->g_host, s->g_hostb, s->g_find, s->g_test, s->g_list,
+                 s->g_out};
     HWND cnv[] = {s->conv_path, s->conv_browse, s->conv_run, s->conv_out};
     HWND tri[] = {s->tri_path, s->tri_browse, s->tri_run, s->tri_out};
     HWND scn[] = {s->scan_dir, s->scan_browse, s->scan_run, s->scan_list};
@@ -773,7 +823,7 @@ void show_tab(AppState* s, int idx) {
         for (size_t i = 0; i < n; ++i)
             ShowWindow(arr[i], vis ? SW_SHOW : SW_HIDE);
     };
-    set_vis(gd, 14, idx == 0);
+    set_vis(gd, 15, idx == 0);
     set_vis(cnv, 4, idx == 1);
     set_vis(tri, 4, idx == 2);
     set_vis(scn, 4, idx == 3);
@@ -1129,6 +1179,90 @@ void start_guide_build(AppState* s) {
     }).detach();
 }
 
+// Find a DLL the host app imports on this machine: app folder first (that
+// is where the proxy will live), then System32, then the current directory.
+std::string locate_import(const std::string& name, const std::string& app_dir) {
+    char sys[MAX_PATH] = {};
+    UINT sn = GetSystemDirectoryA(sys, MAX_PATH);
+    std::vector<fs::path> dirs;
+    if (!app_dir.empty()) dirs.emplace_back(app_dir);
+    if (sn > 0 && sn < MAX_PATH) dirs.emplace_back(sys);
+    dirs.emplace_back(fs::current_path());
+    std::error_code ec;
+    for (const fs::path& d : dirs) {
+        const fs::path p = d / name;
+        if (fs::is_regular_file(p, ec)) return p.string();
+    }
+    return {};
+}
+
+void start_guide_suggest(AppState* s) {
+    if (s->busy) return;
+    std::string exe = get_text(s->g_host);
+    if (exe.empty()) {
+        exe = browse_file(s->hwnd);
+        if (exe.empty()) {
+            MessageBoxW(s->hwnd,
+                        L"Pick the app EXE you want to sideload into (or "
+                        L"type its path in the Host EXE box first).",
+                        L"deepwater", MB_OK | MB_ICONINFORMATION);
+            return;
+        }
+        SetWindowTextW(s->g_host, widen(exe).c_str());
+        guide_refresh(s);
+    }
+    set_busy(s, true, "guide: inspecting imports of " + exe + " ...");
+    std::thread([sp = s->self, exe]() {
+        auto* r = new GuideSuggest();
+        r->exe = exe;
+        do {
+            PeImage host = parse_pe_file(exe);
+            if (!host.valid) { r->error = host.error; break; }
+            const std::string app_dir =
+                fs::path(exe).parent_path().string();
+            std::map<std::string, bool> seen; // lowercased name -> seen
+            for (const ImportModule& m : host.imports) {
+                std::string low = m.dll;
+                for (char& c : low)
+                    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                if (low.rfind("api-ms-win-", 0) == 0 || low.rfind("ext-ms-", 0) == 0)
+                    continue; // API sets: virtual, never proxy targets
+                if (!seen.emplace(low, true).second) continue;
+                GuideSuggestRow w;
+                w.dll = m.dll;
+                const HijackEntry* he =
+                    sp->ds ? sp->ds->find(m.dll) : nullptr;
+                if (he) w.docs = he->vulnerable_executables.size();
+                w.on_disk = locate_import(m.dll, app_dir);
+                if (!w.on_disk.empty()) {
+                    PeImage dll = parse_pe_file(w.on_disk);
+                    if (dll.valid && dll.is_dll) {
+                        w.exports = dll.exports.size();
+                        w.machine_match = dll.machine == host.machine;
+                    }
+                }
+                // a row earns its place when it is loadable or documented
+                if (w.on_disk.empty() && w.docs == 0) continue;
+                r->rows.push_back(std::move(w));
+            }
+            std::sort(r->rows.begin(), r->rows.end(),
+                      [](const GuideSuggestRow& a, const GuideSuggestRow& b) {
+                          if (a.docs != b.docs) return a.docs > b.docs;
+                          if (a.machine_match != b.machine_match)
+                              return a.machine_match > b.machine_match;
+                          if (a.exports != b.exports)
+                              return a.exports > b.exports;
+                          return a.dll < b.dll;
+                      });
+            r->ok = true;
+        } while (false);
+        r->text = gui_fmt::suggest_text(*r);
+        if (!PostMessageW(sp->hwnd, WM_APP_GUIDE_SUGG, 0,
+                          reinterpret_cast<LPARAM>(r)))
+            delete r;
+    }).detach();
+}
+
 void start_guide_find(AppState* s) {
     if (s->busy) return;
     const std::string path = get_text(s->g_tgt);
@@ -1167,11 +1301,48 @@ void start_guide_test(AppState* s) {
 }
 
 // Double-click on the guide list: choose that row's app as the step-4 host.
+// Switch the shared candidate list between its two roles: host-app picking
+// (step 3) and DLL suggestions (step 2 helper). Different columns; both are
+// driven by double-clicking a row.
+void set_guide_list_mode(AppState* s, int mode) {
+    s->guide_list_mode = mode;
+    SendMessageW(s->g_list, LVM_DELETEALLITEMS, 0, 0);
+    while (SendMessageW(s->g_list, LVM_DELETECOLUMN, 0, 0))
+        ; // drop the previous role's headers
+    if (mode == 1) {
+        add_col(s->g_list, 0, L"DLL", 220);
+        add_col(s->g_list, 1, L"Exports", 80);
+        add_col(s->g_list, 2, L"Documented", 110);
+        add_col(s->g_list, 3, L"On disk", 420);
+    } else {
+        add_col(s->g_list, 0, L"App (host EXE)", 240);
+        add_col(s->g_list, 1, L"Score", 70);
+        add_col(s->g_list, 2, L"Flags", 180);
+        add_col(s->g_list, 3, L"Evidence", 300);
+    }
+}
+
 void guide_pick_host(AppState* s) {
     const int sel = static_cast<int>(SendMessageW(
         s->g_list, LVM_GETNEXTITEM, static_cast<WPARAM>(-1),
         MAKELPARAM(LVNI_SELECTED, 0)));
-    if (sel < 0 || sel >= static_cast<int>(s->guide_pairs.size())) return;
+    if (sel < 0) return;
+    if (s->guide_list_mode == 1) {
+        // suggest mode: the chosen DLL becomes the step-2 target
+        if (sel >= static_cast<int>(s->guide_suggs.size())) return;
+        const GuideSuggestRow& w = s->guide_suggs[static_cast<size_t>(sel)];
+        if (w.on_disk.empty()) {
+            set_status(s, "guide: " + w.dll + " is not on this machine - "
+                          "pick another row");
+            return;
+        }
+        SetWindowTextW(s->g_tgt, widen(w.on_disk).c_str());
+        guide_refresh(s);
+        set_status(s, "guide: target DLL chosen - click \"2. Craft && build "
+                      "proxy\"");
+        return;
+    }
+    if (sel >= static_cast<int>(s->guide_pairs.size())) return;
     const PairCandidate& c = s->guide_pairs[static_cast<size_t>(sel)];
     std::string host = c.on_disk && !c.location.empty() ? c.location
                                                        : c.counterpart;
@@ -1319,6 +1490,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 guide_refresh(s);
                 return 0;
             }
+            if (id == IDC_GUIDE_SUGG) { start_guide_suggest(s); return 0; }
             if (id == IDC_GUIDE_ANALYZE) { start_guide_analyze(s); return 0; }
             if (id == IDC_GUIDE_BUILD) { start_guide_build(s); return 0; }
             if (id == IDC_GUIDE_FIND) { start_guide_find(s); return 0; }
@@ -1478,7 +1650,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                        "\nstep 1 done - payload locked in (" +
                        std::to_string(s->guide_payload.size()) +
                        " bytes).\nNext: pick the DLL to hide behind in the "
-                       "target box and click \"2. Craft && build proxy\".\n";
+                       "target box (or click \"Suggest DLLs...\" if you are "
+                       "not sure which one) and click \"2. Craft && build "
+                       "proxy\".\n";
             }
             set_multiline(s->g_out, text);
             set_busy(s, false,
@@ -1500,9 +1674,35 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
 
+        case WM_APP_GUIDE_SUGG: {
+            auto* p = reinterpret_cast<GuideSuggest*>(lParam);
+            set_guide_list_mode(s, 1);
+            s->guide_suggs.clear();
+            if (p->ok) {
+                s->guide_suggs = p->rows;
+                for (size_t i = 0; i < p->rows.size(); ++i) {
+                    const GuideSuggestRow& w = p->rows[i];
+                    add_row(s->g_list, static_cast<int>(i),
+                            {w.dll, std::to_string(w.exports),
+                             std::to_string(w.docs),
+                             w.on_disk.empty() ? std::string("NOT FOUND")
+                                               : w.on_disk},
+                            0);
+                }
+            }
+            set_multiline(s->g_out, p->text);
+            set_busy(s, false,
+                     p->ok ? "guide step 2 helper done: " +
+                                 std::to_string(p->rows.size()) +
+                                 " candidate DLLs - double-click one to pick"
+                           : "guide step 2 helper failed - see the output pane");
+            delete p;
+            return 0;
+        }
+
         case WM_APP_GUIDE_HOSTS: {
             auto* p = reinterpret_cast<PairResult*>(lParam);
-            SendMessageW(s->g_list, LVM_DELETEALLITEMS, 0, 0);
+            set_guide_list_mode(s, 0);
             s->guide_pairs.clear();
             std::string text = "step 3 - find apps that load it\n";
             if (p->ok) {
@@ -1731,6 +1931,8 @@ int run_gui(void* hinstance_void, const std::string& initial) {
                   IDC_GUIDE_TGT, inst, ui_font);
     s->g_tgtb = mk(s->hwnd, 0, L"BUTTON", L"Browse...", btn_s, 0, 0, kBw,
                    kRowH, IDC_GUIDE_TGTB, inst, ui_font);
+    s->g_sugg = mk(s->hwnd, 0, L"BUTTON", L"Suggest DLLs...", btn_s, 0, 0,
+                   118, kRowH, IDC_GUIDE_SUGG, inst, ui_font);
     s->g_build = mk(s->hwnd, 0, L"BUTTON", L"2. Craft && build proxy", btn_s,
                     0, 0, 170, kRowH, IDC_GUIDE_BUILD, inst, ui_font);
     s->g_host = mk(s->hwnd, 0, L"EDIT", L"", edit_s, 0, 0, 100, kRowH,
@@ -1745,10 +1947,7 @@ int run_gui(void* hinstance_void, const std::string& initial) {
                    IDC_GUIDE_LIST, inst, ui_font);
     SendMessageW(s->g_list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0,
                  LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER);
-    add_col(s->g_list, 0, L"App (host EXE)", 240);
-    add_col(s->g_list, 1, L"Score", 70);
-    add_col(s->g_list, 2, L"Flags", 180);
-    add_col(s->g_list, 3, L"Evidence", 300);
+    set_guide_list_mode(s.get(), 0);
     s->g_out = mk(s->hwnd, 0, L"EDIT", L"", mono_s, 0, 0, 100, 100,
                   IDC_GUIDE_OUT, inst, s->mono);
 

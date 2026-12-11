@@ -2442,6 +2442,32 @@ int main(int argc, char** argv) {
             gb.ok = false;
             gb.error = "compiler missing";
             const std::string bad_t = gui_fmt::guide_build_text(gb);
+
+            // ---- step-2 helper: suggest_text renders the ranked table ----
+            {
+                GuideSuggest sg;
+                sg.exe = "C:\\apps\\tool.exe";
+                sg.rows.push_back({"version.dll", "C:\\Windows\\System32\\"
+                                                   "version.dll",
+                                   17, 41, true});
+                sg.rows.push_back({"winmm.dll", "", 0, 12, false});
+                const std::string st = gui_fmt::suggest_text(sg);
+                check(st.find("host app: C:\\apps\\tool.exe") !=
+                          std::string::npos,
+                      "gui: suggest text names the host app");
+                check(st.find("version.dll") != std::string::npos &&
+                          st.find("41") != std::string::npos &&
+                          st.find("System32") != std::string::npos,
+                      "gui: suggest text renders the best row");
+                check(st.find("NOT FOUND") != std::string::npos &&
+                          st.find("double-click") != std::string::npos,
+                      "gui: suggest text flags missing DLLs and next step");
+                GuideSuggest empty;
+                empty.exe = "x.exe";
+                check(gui_fmt::suggest_text(empty).find("no usable imports") !=
+                          std::string::npos,
+                      "gui: suggest text handles an import-less host");
+            }
             check(bad_t.find("FAILED: compiler missing") != std::string::npos,
                   "gui: guide build text renders failure");
         }
