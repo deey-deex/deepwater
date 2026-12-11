@@ -27,19 +27,19 @@ namespace {
 std::string status_text(long st) {
     switch (static_cast<DWORD>(st)) {
         case ERROR_SUCCESS:              return "valid";
-        case TRUST_E_NOSIGNATURE:        return "not signed";
-        case TRUST_E_SUBJECT_FORM_UNKNOWN: return "subject form unknown (not a PE)";
-        case TRUST_E_EXPLICIT_DISTRUST:  return "explicitly distrusted";
-        case CERT_E_EXPIRED:             return "certificate expired";
-        case CERT_E_UNTRUSTEDROOT:       return "untrusted root";
-        case CERT_E_REVOKED:             return "certificate revoked";
-        case CERT_E_CHAINING:            return "chain error";
-        case CERT_E_WRONG_USAGE:         return "wrong usage";
-        case CERT_E_PATHLENCONST:        return "path length constraint";
-        case CERT_E_CRITICAL:            return "critical extension error";
-        case CERT_E_MALFORMED:           return "malformed certificate";
-        case CRYPT_E_SECURITY_SETTINGS:  return "blocked by security policy";
-        case CERT_E_PURPOSE:             return "wrong certificate purpose";
+        case (DWORD)TRUST_E_NOSIGNATURE:        return "not signed";
+        case (DWORD)TRUST_E_SUBJECT_FORM_UNKNOWN: return "subject form unknown (not a PE)";
+        case (DWORD)TRUST_E_EXPLICIT_DISTRUST:  return "explicitly distrusted";
+        case (DWORD)CERT_E_EXPIRED:             return "certificate expired";
+        case (DWORD)CERT_E_UNTRUSTEDROOT:       return "untrusted root";
+        case (DWORD)CERT_E_REVOKED:             return "certificate revoked";
+        case (DWORD)CERT_E_CHAINING:            return "chain error";
+        case (DWORD)CERT_E_WRONG_USAGE:         return "wrong usage";
+        case (DWORD)CERT_E_PATHLENCONST:        return "path length constraint";
+        case (DWORD)CERT_E_CRITICAL:            return "critical extension error";
+        case (DWORD)CERT_E_MALFORMED:           return "malformed certificate";
+        case (DWORD)CRYPT_E_SECURITY_SETTINGS:  return "blocked by security policy";
+        case (DWORD)CERT_E_PURPOSE:             return "wrong certificate purpose";
         default: {
             char buf[32];
             std::snprintf(buf, sizeof(buf), "0x%08lX", static_cast<unsigned long>(st));

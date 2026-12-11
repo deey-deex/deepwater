@@ -48,13 +48,13 @@ std::wstring widen_str(const std::string& s) {
 std::string trust_text(long st) {
     switch (static_cast<DWORD>(st)) {
         case ERROR_SUCCESS:              return "valid";
-        case TRUST_E_NOSIGNATURE:        return "not signed";
-        case TRUST_E_SUBJECT_FORM_UNKNOWN: return "subject form unknown (not a PE)";
-        case TRUST_E_EXPLICIT_DISTRUST:  return "explicitly distrusted";
-        case CERT_E_UNTRUSTEDROOT:       return "untrusted root";
-        case CERT_E_REVOKED:             return "certificate revoked";
-        case CERT_E_CHAINING:            return "chain error";
-        case CRYPT_E_SECURITY_SETTINGS:  return "blocked by security policy";
+        case (DWORD)TRUST_E_NOSIGNATURE:        return "not signed";
+        case (DWORD)TRUST_E_SUBJECT_FORM_UNKNOWN: return "subject form unknown (not a PE)";
+        case (DWORD)TRUST_E_EXPLICIT_DISTRUST:  return "explicitly distrusted";
+        case (DWORD)CERT_E_UNTRUSTEDROOT:       return "untrusted root";
+        case (DWORD)CERT_E_REVOKED:             return "certificate revoked";
+        case (DWORD)CERT_E_CHAINING:            return "chain error";
+        case (DWORD)CRYPT_E_SECURITY_SETTINGS:  return "blocked by security policy";
         default: {
             char buf[32];
             std::snprintf(buf, sizeof(buf), "0x%08lX", static_cast<unsigned long>(st));

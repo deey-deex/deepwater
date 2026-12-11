@@ -43,6 +43,9 @@ if (WIN32)
   # windowscodecs: WIC decode of the embedded deep-water backdrop (gui.cpp)
   # shlwapi: PathFileExistsW used by the Convert tab (gui.cpp)
   target_link_libraries(deepwater_core PUBLIC wintrust crypt32 comctl32 windowscodecs shlwapi)
+  # mingw gates some wintrust fields (WINTRUST_CATALOG_INFO::hCatAdmin) and
+  # other Win8+ surfaces behind NTDDI_VERSION; deepwater targets Win10/11.
+  add_compile_definitions(NTDDI_VERSION=NTDDI_WIN8)
 endif()
 
 add_executable(deepwater src/main.cpp)
@@ -54,6 +57,11 @@ configure_file(src/gui.rc.in ${CMAKE_CURRENT_BINARY_DIR}/gui_rc.rc @ONLY)
 add_executable(deepwater_gui WIN32 src/gui_main.cpp
                ${CMAKE_CURRENT_BINARY_DIR}/gui_rc.rc)
 target_link_libraries(deepwater_gui PRIVATE deepwater_core)
+if (MINGW)
+  # the shell entry is wWinMain — mingw's CRT only reaches it with -municode
+  target_compile_options(deepwater_gui PRIVATE -municode)
+  target_link_options(deepwater_gui PRIVATE -municode)
+endif()
 
 enable_testing()
 add_executable(deepwater_tests tests/test_pe.cpp)
