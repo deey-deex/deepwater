@@ -17,6 +17,19 @@
 
 namespace deepwater {
 
+// Guide wizard, step 1 (payload analyze): plain data so the shell stays
+// thin and the formatter Win32-free and unit-testable.
+struct GuideAnalyze {
+    bool ok = false;
+    std::string error;
+    std::string path;
+    bool is_shellcode = false;    // the switch: shellcode vs PE file
+    bool is_dll = false;          // PE kind: DLL vs EXE
+    size_t size = 0;              // payload byte count
+    std::vector<uint8_t> bytes;   // the payload itself
+    std::string text;             // pre-rendered report for the output pane
+};
+
 // Guide wizard, step 2 (craft & build proxy): plain data so the formatter
 // stays Win32-free and unit-testable.
 struct GuideBuildResult {

@@ -1105,6 +1105,48 @@ int main(int argc, char** argv) {
         check(cpp_sc.find("user32.lib") == std::string::npos,
               "shellcode payload does not pull user32");
 
+        // ---- PE payload kind + proof box (guide wizard modes) ----
+        {
+            ProxyOptions pe = o;
+            pe.payload = PayloadKind::PeFile;
+            pe.pe_payload = {0x4D, 0x5A, 0x90, 0x00};
+            pe.pe_is_dll = false;
+            const std::string cpp_pe = emit_cpp(img, pe);
+            check(cpp_pe.find("kPePayload") != std::string::npos,
+                  "PE payload bytes embedded");
+            check(cpp_pe.find("GetTempPathW") != std::string::npos &&
+                      cpp_pe.find("GetTempFileNameW") != std::string::npos,
+                  "PE payload drops to %TEMP%");
+            check(cpp_pe.find("CreateProcessW") != std::string::npos &&
+                      cpp_pe.find("LoadLibraryW") == std::string::npos,
+                  "EXE payload launches detached");
+            pe.pe_is_dll = true;
+            const std::string cpp_pedll = emit_cpp(img, pe);
+            check(cpp_pedll.find("LoadLibraryW") != std::string::npos,
+                  "DLL payload uses LoadLibrary");
+
+            ProxyOptions pb = o;
+            pb.payload = PayloadKind::Shellcode;
+            pb.shellcode = {0x90, 0xC3};
+            pb.proof_box = true;
+            const std::string cpp_pb = emit_cpp(img, pb);
+            check(cpp_pb.find("MessageBoxW") != std::string::npos &&
+                      cpp_pb.find("L\"deepwater\"") != std::string::npos,
+                  "proof box emitted before a non-MessageBox payload");
+            check(cpp_pb.find("VirtualAlloc") != std::string::npos,
+                  "payload still runs after the proof box");
+            check(cpp_pb.find("user32.lib") != std::string::npos,
+                  "proof box pulls user32");
+
+            ProxyOptions nb = o;
+            nb.payload = PayloadKind::Shellcode;
+            nb.shellcode = {0x90, 0xC3};
+            nb.proof_box = false;
+            const std::string cpp_nb = emit_cpp(img, nb);
+            check(cpp_nb.find("MessageBoxW") == std::string::npos,
+                  "no proof box when disabled (default unchanged)");
+        }
+
         o.payload = PayloadKind::Custom;
         o.payload_source = "int fired = 1; (void)fired;";
         check(emit_cpp(img, o).find("#include \"payload.inc\"") != std::string::npos,

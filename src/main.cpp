@@ -89,8 +89,9 @@ void print_usage() {
         "                                   or directory sweep to a file\n"
         "  deepwater known [name]           KnownDLLs: list, or test one name\n"
         "  deepwater proxy <target.dll> [-o <dir>] [--name <out.dll>]\n"
-        "                 [--real <path>] [--payload messagebox|shellcode|custom|none]\n"
-        "                 [--shellcode <file>] [--payload-source <file>] [--defer]\n"
+        "                 [--real <path>] [--payload messagebox|shellcode|custom|pefile|none]\n"
+        "                 [--shellcode <file>] [--pe <file>] [--pe-is-dll]\n"
+        "                 [--payload-source <file>] [--defer]\n"
         "                 [--no-version] [--no-build-bat]\n"
         "                 [--evasion | --encrypt-strings] [--api-hash]\n"
         "                                   generate a proxy-DLL project: export mirror\n"
@@ -680,7 +681,7 @@ int cmd_proxy(int argc, char** argv) {
     const std::string target = argv[2];
 
     ProxyOptions opts;
-    std::string shellcode_path, source_path;
+    std::string shellcode_path, source_path, pe_path;
     bool payload_flag = false;
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
@@ -707,6 +708,7 @@ int cmd_proxy(int argc, char** argv) {
             if      (k == "messagebox") opts.payload = PayloadKind::MessageBox;
             else if (k == "shellcode")  opts.payload = PayloadKind::Shellcode;
             else if (k == "custom")     opts.payload = PayloadKind::Custom;
+            else if (k == "pefile")     opts.payload = PayloadKind::PeFile;
             else if (k == "none")       opts.payload = PayloadKind::None;
             else {
                 std::fprintf(stderr, "error: unknown --payload '%s'\n", v);
@@ -715,6 +717,11 @@ int cmd_proxy(int argc, char** argv) {
         } else if (a == "--shellcode") {
             const char* v = need(a.c_str()); if (!v) return 2;
             shellcode_path = v;
+        } else if (a == "--pe") {
+            const char* v = need(a.c_str()); if (!v) return 2;
+            pe_path = v;
+        } else if (a == "--pe-is-dll") {
+            opts.pe_is_dll = true;
         } else if (a == "--payload-source") {
             const char* v = need(a.c_str()); if (!v) return 2;
             source_path = v;
@@ -784,6 +791,15 @@ int cmd_proxy(int argc, char** argv) {
         read_file_bytes(source_path, raw, err);
         if (!err.empty()) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 2; }
         opts.payload_source.assign(raw.begin(), raw.end());
+    }
+    if (opts.payload == PayloadKind::PeFile) {
+        if (pe_path.empty()) {
+            std::fprintf(stderr, "error: --payload pefile needs --pe <file>\n");
+            return 2;
+        }
+        std::string err;
+        read_file_bytes(pe_path, opts.pe_payload, err);
+        if (!err.empty()) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 2; }
     }
 
     PeImage img = parse_pe_file(target);
