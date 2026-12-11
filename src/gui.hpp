@@ -16,6 +16,17 @@
 #include <vector>
 
 namespace deepwater {
+
+// Guide wizard, step 2 (craft & build proxy): plain data so the formatter
+// stays Win32-free and unit-testable.
+struct GuideBuildResult {
+    bool ok = false;
+    std::string target;        // the analyzed target DLL path
+    std::string project_dir;   // where the proxy project was generated
+    std::string dll_path;      // built proxy DLL (empty on failure)
+    std::string error;         // failure reason (ok == false)
+    std::string log;           // per-step compiler log
+};
 namespace gui_fmt {
 
 // Triage tab: the full text block the read-only output pane shows — the
@@ -30,6 +41,14 @@ std::vector<std::string> pair_row(const PairCandidate& c);
 
 // Validate tab: check lines + sandbox + summary, as the CLI prints them.
 std::string validate_text(const ValidateResult& r);
+
+// Guide tab: the standing four-step walkthrough shown in the output pane
+// (the wizard keeps its instructions on screen at all times).
+std::string guide_intro();
+
+// Guide tab: step-2 report — project dir, built proxy path, per-step
+// compiler log, and what to do next.
+std::string guide_build_text(const GuideBuildResult& r);
 
 // Tier -> 0x00BBGGRR for row text colouring (Real green, Likely blue,
 // Theoretical amber, N-A grey).

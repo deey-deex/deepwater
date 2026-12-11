@@ -2373,6 +2373,36 @@ int main(int argc, char** argv) {
                       real != na,
                   "gui: tier colours are distinct");
         }
+
+        // ---- guide wizard: standing instructions + build report ----
+        {
+            const std::string gi = gui_fmt::guide_intro();
+            check(gi.find("Step 1") != std::string::npos &&
+                      gi.find("Step 2") != std::string::npos &&
+                      gi.find("Step 3") != std::string::npos &&
+                      gi.find("Step 4") != std::string::npos,
+                  "gui: guide intro lists all four steps");
+            check(gi.find("MessageBox") != std::string::npos,
+                  "gui: guide intro names the payload proof");
+            check(gi.find("authorized") != std::string::npos,
+                  "gui: guide intro carries the authorization note");
+
+            GuideBuildResult gb;
+            gb.ok = true;
+            gb.project_dir = "C:\\t\\deepwater_proxy_version.dll";
+            gb.dll_path = "C:\\t\\deepwater_proxy_version.dll\\VERSION.dll";
+            gb.log = "  g++ proxy.cpp -> ok\n";
+            const std::string ok_t = gui_fmt::guide_build_text(gb);
+            check(ok_t.find("build OK") != std::string::npos &&
+                      ok_t.find("VERSION.dll") != std::string::npos &&
+                      ok_t.find("g++ proxy.cpp") != std::string::npos,
+                  "gui: guide build text renders success with the log");
+            gb.ok = false;
+            gb.error = "compiler missing";
+            const std::string bad_t = gui_fmt::guide_build_text(gb);
+            check(bad_t.find("FAILED: compiler missing") != std::string::npos,
+                  "gui: guide build text renders failure");
+        }
     }
 
     // 24. Evasion pack (Phase 10): string encryption + API hashing in the
