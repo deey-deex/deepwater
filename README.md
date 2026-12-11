@@ -1,6 +1,6 @@
 # deepwater
 
-DLL sideloading research platform: discovery, triage, scoring, proxy-DLL generation, EXE→DLL conversion, end-to-end validation, GUI, evasion pack. Built from scratch — all parsers in-house, zero third-party libraries.
+DLL sideloading research platform: discovery, triage, scoring, proxy-DLL generation, EXE→DLL conversion, end-to-end validation, GUI, evasion pack, encrypted payload overlay (`craft`). Built from scratch — all parsers in-house, zero third-party libraries (zlib is compiled from source, nothing vendored prebuilt).
 
 © 2026 Habblo Picasso. All rights reserved.
 
@@ -21,6 +21,25 @@ cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
+
+### Build (cross, llvm-mingw) — verified
+
+The whole project (all six targets) also cross-compiles from Linux with a
+portable [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) toolchain —
+no MSVC and no Windows needed:
+
+```sh
+cmake -S . -B build-x -DCMAKE_TOOLCHAIN_FILE=<toolchain.cmake> -DCMAKE_BUILD_TYPE=Release -G "Unix Makefiles"
+cmake --build build-x
+```
+
+Artifacts: `deepwater.exe` (console CLI), `deepwater_gui.exe` (GUI
+subsystem), `deepwater_tests.exe`, `deepwater_host.exe`,
+`deepwater_craft_tests.exe`, `libdeepwater_loader.a` — all valid PE32+
+x86-64 images. Three mingw-specific accommodations live in `CMakeLists.txt`
+(`NTDDI_VERSION=NTDDI_WIN8`, `-municode` for the GUI's `wWinMain`) and in
+casted HRESULT case labels (`TRUST_E_*`/`CERT_E_*` in `trust.cpp`,
+`catalog.cpp` and peers); all are no-ops for MSVC.
 
 ## Usage (current)
 
@@ -76,6 +95,17 @@ deepwater convert <exe> -o <dll> EXE -> DLL conversion:
                                     checksum recomputed, CFG neutralized by default
                                     (--keep-cfg to A/B it); fail loud on stripped
                                     relocs / existing export dir / header overflow
+deepwater craft <proxy.dll> <payload>
+ [-o <out.dll>] [--no-deflate]    bake an encrypted payload into a built proxy
+                                  DLL as a post-section PE overlay: ChaCha20
+                                  (per-build key) + optional deflate + SHA-256
+                                  integrity tag, located at runtime by a
+                                  16-byte EOF trailer. The ciphertext lives
+                                  outside every section, invisible to
+                                  section-hash scanners; link
+                                  runtime/dw_loader.c into the proxy's DllMain
+                                  to decrypt + verify + module-stomp + execute
+                                  it from signed-module-backed pages
 deepwater test <dll> [--against <target>] [--host <exe>] [--no-load]
                                  validate a built artifact: export/ordinal/module/
                                  timestamp parity vs the original, version-resource
@@ -107,7 +137,12 @@ deepwater version                build identity
 
 `deepwater_gui.exe [file]` — a pure Win32 + GDI shell over the same core:
 window class, tab control, list views and GDI text only, zero third-party
-libraries (rule 3). The optional argument preloads the Triage tab.
+libraries (rule 3). The optional argument preloads the Triage tab. Since
+Phase 11 the deep-water backdrop PNG is baked into the exe as an `RCDATA`
+resource (`gui.rc.in` + WIC decode at paint time), so the shell ships as a
+single self-contained binary with no side files. The About box and every
+version surface read `src/version.hpp` (`kVersion`) — currently
+**deepwater 0.12.0 (phase 12)**.
 
 | tab | pipeline it drives |
 |---|---|
@@ -144,6 +179,26 @@ Verified end to end: an evasion proxy of `System32\version.dll` builds clean,
 binary greps of the built DLL come back empty for the load path and payload
 text — while the same greps on a plain build hit.
 
+## Encrypted overlay (Phase 12 — craft)
+
+`deepwater craft <proxy.dll> <payload>` carries an encrypted, integrity-checked
+payload **outside every PE section** as a post-section overlay, located at
+runtime by a 16-byte EOF trailer. Capsule: ChaCha20 with a per-build key,
+optional deflate, SHA-256 integrity tag. The runtime half ships as
+`runtime/dw_loader.c` (link it into the proxy's DllMain): locate the trailer →
+SHA-256 verify → ChaCha20 decrypt via module-stomped (signed-module-backed)
+pages → execute. Full format spec, worked example and design notes live in
+**[CRAFT.md](CRAFT.md)**. Codec self-tests: 21/21, including a real-PE
+round-trip (pack → overlay onto a built exe → extract → decrypt → verify).
+
+| primitive | choice |
+|---|---|
+| cipher | ChaCha20, key derived per build (deterministic-key mode available) |
+| compression | zlib deflate, optional (`--no-deflate` for raw) |
+| integrity | SHA-256 over header + ciphertext |
+| placement | post-section overlay + `DWOV`/offset trailer at EOF |
+| runtime | single-file C (`runtime/dw_loader.c`), no CRT dependency |
+
 ### Verdict tiers
 
 `Real` ≥ 7.0 · `Likely` 5.0–6.9 · `Theoretical` 1.0–4.9 · `N-A` blocked (e.g. the
@@ -170,4 +225,3 @@ each step and troubleshooting tips.
 | `VALID (embedded)` | cert table present and `WinVerifyTrust` returned `ERROR_SUCCESS` |
 | `INVALID (embedded blob present, rejected: …)` | blob exists but fails verification |
 | `ABSENT (no embedded blob; may be catalog-signed)` | security directory empty — the file may still be trusted via a `.cat` catalog (common for Windows system binaries); catalog verification lands in Phase 1 |
-"# deepwater" 

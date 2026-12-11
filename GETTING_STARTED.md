@@ -1,5 +1,5 @@
 # deepwater — Beginner Usage Guide
-*Version: deepwater 0.10.0 (phase 10)*
+*Version: deepwater 0.12.0 (phase 12)*
 
 Welcome! This guide walks you through the complete deepwater workflow, from
 building the tool for the first time to running end-to-end DLL sideloading
@@ -76,7 +76,7 @@ ctest --test-dir . -C Release --output-on-failure
 -- Generating done (0.4s)
 -- Build files have been written to: C:/Users/ADMINI~1/AppData/Local/Temp/2/dw_fresh
 ...
-deepwater 0.10.0 (phase 10)
+deepwater 0.12.0 (phase 12)
 ...
 707 checks, no failures
 ```
@@ -129,7 +129,7 @@ deepwater info C:\Windows\System32\where.exe
 
 ```
 deepwater version
-deepwater 0.10.0 (phase 10)
+deepwater 0.12.0 (phase 12)
 
 deepwater selftest
 selftest: PASS
@@ -292,6 +292,25 @@ deepwater validate C:\Windows\System32\where.exe proxy\version.dll
 If all 7 checks pass, your deepwater installation and the full sideloading
 workflow are confirmed operational.
 
+### 4.9 Bake an encrypted payload with `craft` (optional)
+
+The proxy DLL you built is a normal, boring PE image. `craft` carries an
+encrypted payload *outside every PE section* as a post-section overlay —
+invisible to section-hash scanners — and locates it at runtime by a 16-byte
+EOF trailer:
+
+```cmd
+deepwater craft proxy\version.dll payload.bin -o proxy\version-craft.dll
+```
+
+**Expected output**: a capsule report (ChaCha20 key/nonce, deflate on by
+default, SHA-256 integrity tag) and a new `version-craft.dll` that is the
+original image plus the `DWCP` capsule and trailer. The payload is decrypted
+at load time by `runtime/dw_loader.c` linked into the proxy's DllMain — see
+[CRAFT.md](CRAFT.md) for the full format spec. For a plain demo payload,
+any small file works; `deepwater craft` never touches the image's sections
+or headers, so the DLL still loads and validates exactly as in §4.8.
+
 ---
 
 ## 5. Troubleshooting <a name="troubleshooting"></a>
@@ -374,7 +393,7 @@ sideloading workflow, deepwater and Python are available:
 ## Colophon
 
 deepwater is free software, built with C++17, CMake, and MSVC. The version
-string `deepwater 0.10.0 (phase 10)` is sourced from a single header
+string `deepwater 0.12.0 (phase 12)` is sourced from a single header
 (`src/version.hpp`) and appears in the CLI banner, GUI About box, generated
 `.def`/`.asm`/`proxy.cpp` banners, and this guide.
 

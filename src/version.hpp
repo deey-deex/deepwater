@@ -8,6 +8,6 @@
 
 namespace deepwater {
 
-inline constexpr const char* kVersion = "deepwater 0.10.0 (phase 10)";
+inline constexpr const char* kVersion = "deepwater 0.12.0 (phase 12)";
 
 } // namespace deepwater
