@@ -847,8 +847,11 @@ BuildResult build_project(const BuildOptions& opts) {
         }
 
         const std::string m32 = x64 ? std::string() : " -m32";
+        // -std=c++17 pinned: the generated proxy.cpp is written for C++17 and
+        // GCC 16+ changed its default dialect from gnu++17 to gnu++20 (and
+        // older GCC defaulted to gnu++14) — never trust the driver default.
         if (!step("g++ proxy.cpp", mingw.gxx,
-                  "-c -O2" + m32 + " -o proxy.o proxy.cpp", {}))
+                  "-std=c++17 -c -O2" + m32 + " -o proxy.o proxy.cpp", {}))
             return r;
         if (!step("g++ proxy_stub.S", mingw.gxx,
                   "-c" + m32 + " -o proxy_stub.o proxy_stub.S", {}))
